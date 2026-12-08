@@ -1,0 +1,78 @@
+* SNO neuron testbench
+
+.include sno/W5B5.spice
+.include memristor.sub
+
+.model DSCH D(
++ Is={DSCH_Is}
++ N={DSCH_N}
++ Rs={DSCH_Rs}
++ Cjo={DSCH_Cjo}
++ Bv={DSCH_Bv}
++ )
+
+V_RAW RAW GND PULSE(
++ 0 {V_RAW_HIGH}
++ {PULSE_DELAY}
++ {PULSE_RISE}
++ {PULSE_FALL}
++ {PULSE_WIDTH}
++ {PULSE_PERIOD}
++ )
+
+V_GATE GATE GND PULSE(
++ 0 {V_GATE_HIGH}
++ {GATE_DELAY}
++ {GATE_RISE}
++ {GATE_FALL}
++ {GATE_WIDTH}
++ {GATE_PERIOD}
++ 2
++ )
+
+B_PULSE IN GND V =
++ V(RAW) * (V(GATE) > 0.5)
+
+D_IN IN DN DSCH
+
+R_S DN CAP {PARAM_R_S}
+C_MEM CAP GND {C_MEM}
+R_LEAK CAP GND {R_LEAK}
+
+X_MEM CAP OUT MEMRISTOR
++ RHRS={MEMRISTOR_RHRS}
++ RLRS={MEMRISTOR_RLRS}
++ VTH_HI={MEMRISTOR_VTH_HI}
++ VTH_LO={MEMRISTOR_VTH_LO}
++ TAU_SET={MEMRISTOR_TAU_SET}
++ TAU_RELAX={MEMRISTOR_TAU_RELAX}
+
+R_LOAD OUT GND {R_LOAD}
+
+* ---------------- output spike shaper (0.8 V OUT version) ----------------
+.param V_DD=2
+.param C_SPK=1p
+
+.model NMOS_L NMOS(LEVEL=1 VTO=0.3 KP=200u LAMBDA=0.05)
+.model PMOS_L PMOS(LEVEL=1 VTO=-0.45 KP=80u LAMBDA=0.05)
+
+V_DD VDD GND {V_DD}
+
+* Stage 1: skewed inverter, switching point near 0.55 V
+M_N1 N1 OUT GND GND NMOS_L W=1.6u L=0.18u
+M_P1 N1 OUT VDD VDD PMOS_L W=0.25u L=0.18u
+
+* Stage 2: restoring inverter, switching point near 1 V
+M_N2 SPIKE N1 GND GND NMOS_L W=0.5u L=0.18u
+M_P2 SPIKE N1 VDD VDD PMOS_L W=1.25u L=0.18u
+
+C_SPK SPIKE GND {C_SPK}
+
+* -------
+
+.tran {TRAN_TSTEP} {TRAN_TSTOP} 0 {TRAN_TSTEP}
+
+* .save V(IN) V(CAP) V(OUT) V(X_MEM:STATE)
+.save V(IN) V(CAP) V(OUT) V(N1) V(SPIKE) V(X_MEM:STATE)
+
+.end

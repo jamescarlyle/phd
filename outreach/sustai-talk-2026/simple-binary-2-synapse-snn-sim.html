@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3-Layer Digital Leaky Integrate-and-Fire Spiking Network</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --border: #334155;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --spike: #facc15;
+    --out: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+  body { background: var(--bg); color: var(--text); padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  h1 { font-size: 1.1rem; font-weight: 600; }
+  .legend { display: flex; gap: 16px; font-size: 0.78rem; color: var(--muted); flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .line-thick { width: 22px; height: 3.5px; background: #64748b; display: inline-block; }
+  .line-thin { width: 22px; height: 1px; background: #64748b; display: inline-block; }
+  .dot-spike { width: 9px; height: 9px; border-radius: 50%; background: var(--spike); display: inline-block; }
+  .controls {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
+  }
+  .control-group { display: flex; flex-direction: column; gap: 4px; min-width: 125px; }
+  label { font-size: 0.78rem; color: var(--muted); display: flex; justify-content: space-between; }
+  input[type="range"] { accent-color: var(--accent); cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  button {
+    background: #334155; color: var(--text); border: 1px solid #475569;
+    padding: 7px 12px; border-radius: 6px; font-size: 0.82rem; cursor: pointer; font-weight: 500;
+  }
+  button:hover { background: #475569; }
+  button.primary { background: #0284c7; border-color: #0369a1; }
+  button.primary:hover { background: #0369a1; }
+  .canvas-wrap {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px;
+  }
+  canvas { display: block; width: 100%; height: 380px; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>3-Layer Digital LIF Spiking Network (3 Inputs &rarr; 4 Hidden &rarr; 2 Outputs, K = 2)</h1>
+  <div class="legend">
+    <span><i class="line-thick"></i> Large Weight (W = 5)</span>
+    <span><i class="line-thin"></i> Small Weight (W = 2)</span>
+    <span><i class="dot-spike"></i> Spike Pulse</span>
+  </div>
+</div>
+
+<div class="controls">
+  <div class="control-group">
+    <label>Input Rate (0.1x) <strong id="rateVal">0.05</strong></label>
+    <input type="range" id="rateSlider" min="0.01" max="0.10" step="0.01" value="0.05">
+  </div>
+  <div class="control-group">
+    <label>Threshold (V<sub>th</sub>) <strong id="threshVal">7</strong></label>
+    <input type="range" id="threshSlider" min="3" max="15" step="1" value="7">
+  </div>
+  <div class="control-group">
+    <label>Leakage Rate <strong id="leakVal">0.5 /s</strong></label>
+    <input type="range" id="leakSlider" min="0.0" max="3.0" step="0.25" value="0.5">
+  </div>
+  <div class="control-group">
+    <label>Sim Speed <strong id="speedVal">1.0x</strong></label>
+    <input type="range" id="speedSlider" min="0.2" max="2.5" step="0.1" value="1.0">
+  </div>
+  <div class="btns">
+    <button id="toggleBtn" class="primary">Pause</button>
+    <button id="pulseBtn">Send Spike</button>
+    <button id="randBtn">Randomise Weights</button>
+    <button id="resetBtn">Reset</button>
+  </div>
+</div>
+
+<div class="canvas-wrap">
+  <canvas id="simCanvas"></canvas>
+</div>
+
+<script>
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d');
+
+const NUM_INPUTS = 3;
+const NUM_HIDDEN = 4;
+const NUM_OUTPUTS = 2;
+const LARGE_W = 5;
+const SMALL_W = 2;
+
+let baseRate = 0.05;
+let threshold = 7;
+let leakRate = 0.5;
+let simSpeed = 1.0;
+let running = true;
+
+let inputs = [];
+let hidden = [];
+let outputs = [];
+let edgesIH = [];
+let edgesHO = [];
+let pulses = [];
+
+function initModel() {
+  inputs = Array.from({ length: NUM_INPUTS }, (_, i) => ({
+    id: i,
+    label: `In ${i + 1}`,
+    flash: 0
+  }));
+
+  hidden = Array.from({ length: NUM_HIDDEN }, (_, i) => ({
+    id: i,
+    label: `H${i + 1}`,
+    vMem: 0,
+    flash: 0,
+    spikeCount: 0
+  }));
+
+  outputs = Array.from({ length: NUM_OUTPUTS }, (_, i) => ({
+    id: i,
+    label: `Out ${i + 1}`,
+    vMem: 0,
+    flash: 0,
+    spikeCount: 0
+  }));
+
+  const ihPairs = [[0, 1], [1, 2], [0, 2], [1, 0]];
+  edgesIH = [];
+  ihPairs.forEach(([a, b], hIdx) => {
+    edgesIH.push({ from: a, to: hIdx, weight: Math.random() < 0.5 ? LARGE_W : SMALL_W });
+    edgesIH.push({ from: b, to: hIdx, weight: Math.random() < 0.5 ? LARGE_W : SMALL_W });
+  });
+
+  const hoPairs = [[0, 1], [2, 3]];
+  edgesHO = [];
+  hoPairs.forEach(([a, b], oIdx) => {
+    edgesHO.push({ from: a, to: oIdx, weight: Math.random() < 0.5 ? LARGE_W : SMALL_W });
+    edgesHO.push({ from: b, to: oIdx, weight: Math.random() < 0.5 ? LARGE_W : SMALL_W });
+  });
+
+  pulses = [];
+}
+
+function randomiseWeights() {
+  edgesIH.forEach(e => { e.weight = Math.random() < 0.5 ? LARGE_W : SMALL_W; });
+  edgesHO.forEach(e => { e.weight = Math.random() < 0.5 ? LARGE_W : SMALL_W; });
+}
+
+function resetSim() {
+  inputs.forEach(n => n.flash = 0);
+  hidden.forEach(n => { n.vMem = 0; n.flash = 0; n.spikeCount = 0; });
+  outputs.forEach(n => { n.vMem = 0; n.flash = 0; n.spikeCount = 0; });
+  pulses = [];
+}
+
+function emitSpikeFromInput(inputIdx) {
+  inputs[inputIdx].flash = 1.0;
+  edgesIH.forEach((edge, edgeIdx) => {
+    if (edge.from === inputIdx) {
+      pulses.push({ stage: 'IH', edgeIdx, progress: 0 });
+    }
+  });
+}
+
+function emitSpikeFromHidden(hiddenIdx) {
+  hidden[hiddenIdx].flash = 1.0;
+  hidden[hiddenIdx].spikeCount += 1;
+  edgesHO.forEach((edge, edgeIdx) => {
+    if (edge.from === hiddenIdx) {
+      pulses.push({ stage: 'HO', edgeIdx, progress: 0 });
+    }
+  });
+}
+
+let lastTime = performance.now();
+let spawnTimer = 0;
+
+function update(dt) {
+  if (!running) return;
+
+  const scaledDt = dt * simSpeed;
+
+  // Apply continuous membrane leakage (clamped at 0)
+  if (leakRate > 0) {
+    const leakDelta = leakRate * scaledDt;
+    hidden.forEach(n => { n.vMem = Math.max(0, n.vMem - leakDelta); });
+    outputs.forEach(n => { n.vMem = Math.max(0, n.vMem - leakDelta); });
+  }
+
+  // Rate-encoded spike generation (0.1x slowed rate, evaluated every 0.25s)
+  spawnTimer += scaledDt;
+  if (spawnTimer >= 0.25) {
+    spawnTimer = 0;
+    for (let i = 0; i < NUM_INPUTS; i++) {
+      if (Math.random() < baseRate) {
+        emitSpikeFromInput(i);
+      }
+    }
+  }
+
+  // Advance moving spike dots along edges
+  const travelSpeed = 0.85;
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const p = pulses[i];
+    p.progress += travelSpeed * scaledDt;
+
+    if (p.progress >= 1.0) {
+      if (p.stage === 'IH') {
+        const edge = edgesIH[p.edgeIdx];
+        const target = hidden[edge.to];
+        target.vMem += edge.weight;
+
+        if (target.vMem >= threshold) {
+          target.vMem = 0;
+          emitSpikeFromHidden(edge.to);
+        } else {
+          target.vMem = Math.min(15, target.vMem);
+        }
+      } else if (p.stage === 'HO') {
+        const edge = edgesHO[p.edgeIdx];
+        const target = outputs[edge.to];
+        target.vMem += edge.weight;
+
+        if (target.vMem >= threshold) {
+          target.vMem = 0;
+          target.flash = 1.0;
+          target.spikeCount += 1;
+        } else {
+          target.vMem = Math.min(15, target.vMem);
+        }
+      }
+      pulses.splice(i, 1);
+    }
+  }
+
+  inputs.forEach(n => n.flash = Math.max(0, n.flash - scaledDt * 2.5));
+  hidden.forEach(n => n.flash = Math.max(0, n.flash - scaledDt * 2.0));
+  outputs.forEach(n => n.flash = Math.max(0, n.flash - scaledDt * 2.0));
+}
+
+function draw() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width;
+  const h = rect.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const inX = w * 0.16;
+  const hidX = w * 0.50;
+  const outX = w * 0.82;
+
+  const getInPos = idx => ({ x: inX, y: (h / (NUM_INPUTS + 1)) * (idx + 1) });
+  const getHidPos = idx => ({ x: hidX, y: (h / (NUM_HIDDEN + 1)) * (idx + 1) });
+  const getOutPos = idx => ({ x: outX, y: (h / (NUM_OUTPUTS + 1)) * (idx + 1) });
+
+  // Column Headers
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '12px system-ui';
+  ctx.textAlign = 'center';
+  ctx.fillText('Input Layer', inX, 22);
+  ctx.fillText('Hidden Layer (LIF)', hidX, 22);
+  ctx.fillText('Output Layer (LIF)', outX, 22);
+
+  // Draw Input -> Hidden Edges
+  edgesIH.forEach(edge => {
+    const src = getInPos(edge.from);
+    const dst = getHidPos(edge.to);
+    ctx.beginPath();
+    ctx.moveTo(src.x, src.y);
+    ctx.lineTo(dst.x, dst.y);
+    ctx.lineWidth = edge.weight === LARGE_W ? 4.0 : 1.25;
+    ctx.strokeStyle = edge.weight === LARGE_W ? 'rgba(148, 163, 184, 0.55)' : 'rgba(148, 163, 184, 0.28)';
+    ctx.stroke();
+  });
+
+  // Draw Hidden -> Output Edges
+  edgesHO.forEach(edge => {
+    const src = getHidPos(edge.from);
+    const dst = getOutPos(edge.to);
+    ctx.beginPath();
+    ctx.moveTo(src.x, src.y);
+    ctx.lineTo(dst.x, dst.y);
+    ctx.lineWidth = edge.weight === LARGE_W ? 4.0 : 1.25;
+    ctx.strokeStyle = edge.weight === LARGE_W ? 'rgba(52, 211, 153, 0.55)' : 'rgba(52, 211, 153, 0.28)';
+    ctx.stroke();
+  });
+
+  // Draw Moving Spike Dots
+  pulses.forEach(p => {
+    let src, dst;
+    if (p.stage === 'IH') {
+      const edge = edgesIH[p.edgeIdx];
+      src = getInPos(edge.from);
+      dst = getHidPos(edge.to);
+    } else {
+      const edge = edgesHO[p.edgeIdx];
+      src = getHidPos(edge.from);
+      dst = getOutPos(edge.to);
+    }
+    const x = src.x + (dst.x - src.x) * p.progress;
+    const y = src.y + (dst.y - src.y) * p.progress;
+
+    ctx.beginPath();
+    ctx.arc(x, y, 8, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.28)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#facc15';
+    ctx.fill();
+  });
+
+  // Draw 3 Input Nodes
+  inputs.forEach((n, idx) => {
+    const p = getInPos(idx);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 20, 0, Math.PI * 2);
+    ctx.fillStyle = n.flash > 0.1 ? `rgba(250, 204, 21, ${0.3 + n.flash * 0.7})` : '#0f172a';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = n.flash > 0.1 ? '#fef08a' : '#38bdf8';
+    ctx.stroke();
+
+    ctx.fillStyle = n.flash > 0.4 ? '#0f172a' : '#f8fafc';
+    ctx.font = 'bold 12px system-ui';
+    ctx.fillText(n.label, p.x, p.y + 4);
+  });
+
+  // Draw 4 Hidden Neurons
+  hidden.forEach((n, idx) => {
+    const p = getHidPos(idx);
+    const fillRatio = Math.min(1, n.vMem / threshold);
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 24, 0, Math.PI * 2);
+    ctx.fillStyle = n.flash > 0.1
+      ? `rgba(250, 204, 21, ${0.35 + n.flash * 0.65})`
+      : `rgba(56, 189, 248, ${0.12 + fillRatio * 0.55})`;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = n.flash > 0.1 ? '#fef08a' : '#38bdf8';
+    ctx.stroke();
+
+    ctx.fillStyle = n.flash > 0.4 ? '#0f172a' : '#f8fafc';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(n.flash > 0.5 ? 'FIRE!' : `V=${n.vMem.toFixed(1)}`, p.x, p.y + 4);
+  });
+
+  // Draw 2 Output Neurons
+  outputs.forEach((n, idx) => {
+    const p = getOutPos(idx);
+    const fillRatio = Math.min(1, n.vMem / threshold);
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 25, 0, Math.PI * 2);
+    ctx.fillStyle = n.flash > 0.1
+      ? `rgba(250, 204, 21, ${0.35 + n.flash * 0.65})`
+      : `rgba(52, 211, 153, ${0.12 + fillRatio * 0.55})`;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = n.flash > 0.1 ? '#fef08a' : '#34d399';
+    ctx.stroke();
+
+    ctx.fillStyle = n.flash > 0.4 ? '#0f172a' : '#f8fafc';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(n.flash > 0.5 ? 'FIRE!' : `V=${n.vMem.toFixed(1)}`, p.x, p.y + 4);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '11px system-ui';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${n.label}: ${n.spikeCount}`, p.x + 33, p.y + 4);
+    ctx.textAlign = 'center';
+  });
+}
+
+function loop(now) {
+  const dt = Math.min(0.1, (now - lastTime) / 1000);
+  lastTime = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+canvas.addEventListener('click', e => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const inX = rect.width * 0.16;
+
+  for (let i = 0; i < NUM_INPUTS; i++) {
+    const iy = (rect.height / (NUM_INPUTS + 1)) * (i + 1);
+    if (Math.hypot(mx - inX, my - iy) <= 24) {
+      emitSpikeFromInput(i);
+    }
+  }
+});
+
+document.getElementById('rateSlider').oninput = e => {
+  baseRate = parseFloat(e.target.value);
+  document.getElementById('rateVal').textContent = baseRate.toFixed(2);
+};
+document.getElementById('threshSlider').oninput = e => {
+  threshold = parseInt(e.target.value, 10);
+  document.getElementById('threshVal').textContent = threshold;
+};
+document.getElementById('leakSlider').oninput = e => {
+  leakRate = parseFloat(e.target.value);
+  document.getElementById('leakVal').textContent = `${leakRate.toFixed(2)} /s`;
+};
+document.getElementById('speedSlider').oninput = e => {
+  simSpeed = parseFloat(e.target.value);
+  document.getElementById('speedVal').textContent = `${simSpeed.toFixed(1)}x`;
+};
+document.getElementById('toggleBtn').onclick = e => {
+  running = !running;
+  e.target.textContent = running ? 'Pause' : 'Run';
+};
+document.getElementById('pulseBtn').onclick = () => {
+  const randomIn = Math.floor(Math.random() * NUM_INPUTS);
+  emitSpikeFromInput(randomIn);
+};
+document.getElementById('randBtn').onclick = randomiseWeights;
+document.getElementById('resetBtn').onclick = resetSim;
+
+initModel();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

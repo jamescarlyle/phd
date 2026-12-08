@@ -1,0 +1,40 @@
+* Diode model parameters
+.param DSCH_Is  = 1e-7
+.param DSCH_N   = 1.05
+.param DSCH_Rs  = 5
+.param DSCH_Cjo = 1p
+.param DSCH_Bv  = 20
+
+* Input pulse generator
+.param V_RAW_HIGH  = 2
+.param PULSE_DELAY = 0
+.param PULSE_RISE  = 100n
+.param PULSE_FALL  = 100n
+.param PULSE_WIDTH = 100u
+.param PULSE_PERIOD = 400u
+
+* Gate pulse generator
+.param V_GATE_HIGH  = 1
+.param GATE_DELAY   = 0
+.param GATE_RISE    = 0n
+.param GATE_FALL    = 0n
+.param GATE_WIDTH   = 1200u
+.param GATE_PERIOD  = 3600u
+
+* Diode-resistor-capacitor integrator
+.param PARAM_R_S    = 18K
+.param C_MEM        = 5n
+.param R_LEAK       = 500K
+
+* Memristor parameters
+.param MEMRISTOR_RHRS     = 2Meg
+.param MEMRISTOR_RLRS     = 30K
+.param MEMRISTOR_VTH_HI   = 1.6
+.param MEMRISTOR_VTH_LO   = 0.3
+.param MEMRISTOR_TAU_SET  = 1u
+.param MEMRISTOR_TAU_RELAX = 10u
+
+* Load and simulation
+.param R_LOAD     = 30K
+.param TRAN_TSTOP = 8m
+.param TRAN_TSTEP = 0.5u

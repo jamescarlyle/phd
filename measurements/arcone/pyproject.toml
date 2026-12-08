@@ -1,0 +1,22 @@
+[project]
+name = "arcone"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { email = "jwgcarlyle@gmail.com" }
+]
+requires-python = ">=3.9,<3.12"
+dependencies = [
+    "arc1-pyqt>=2.0.0rc3",
+    "matplotlib>=3.9.4",
+    "numpy<2",
+    "pyqt5>=5.15.11",
+]
+
+[project.scripts]
+arcone = "arcone:main"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"

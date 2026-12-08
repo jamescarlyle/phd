@@ -1,0 +1,36 @@
+* Volatile threshold-switching memristor, behavioural model with hysteresis
+* Terminals: A = top, B = bottom
+* State S: voltage on node STATE, 0 = HRS, 1 = LRS
+
+.subckt MEMRISTOR A B
++ RHRS=1Meg
++ RLRS=1K
++ VTH_HI=2.0
++ VTH_LO=1.0
++ TAU_SET=1u
++ TAU_RELAX=10u
+
+.param CDEV=1p
+
+* State node: 1 farad, so the B-source current equals dS/dt
+C_STATE STATE 0 1
+R_STATE STATE 0 1G
+
+B_STATE 0 STATE I =
++ if(abs(V(A,B)) > VTH_HI,
++     (1 - V(STATE)) / TAU_SET,
++     if(abs(V(A,B)) > VTH_LO,
++         if(V(STATE) > 0.5,
++             (1 - V(STATE)) / TAU_SET,
++             -V(STATE) / TAU_RELAX),
++         -V(STATE) / TAU_RELAX))
+
+* Conductive path
+B_DEV A B I =
++ V(A,B) /
++ (RHRS - (RHRS - RLRS) * min(max(V(STATE), 0), 1))
+
+* Parasitic capacitance
+C_DEV A B {CDEV}
+
+.ends MEMRISTOR
